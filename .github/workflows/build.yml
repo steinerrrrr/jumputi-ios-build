@@ -1,0 +1,73 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: build-mod-alt
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate build config
+        env:
+          CFG_DOMAIN: ${{ secrets.CFG_DOMAIN }}
+          CFG_BRAND: ${{ secrets.CFG_BRAND }}
+          CFG_BRAND_JP: ${{ secrets.CFG_BRAND_JP }}
+          CFG_BRAND_LOWER: ${{ secrets.CFG_BRAND_LOWER }}
+          CFG_BRAND_UPPER: ${{ secrets.CFG_BRAND_UPPER }}
+          CFG_APP: ${{ secrets.CFG_APP }}
+          CFG_APP_LOWER: ${{ secrets.CFG_APP_LOWER }}
+          CFG_APP_PREFIX: ${{ secrets.CFG_APP_PREFIX }}
+          CFG_LIB_NAME: ${{ secrets.CFG_LIB_NAME }}
+        run: |
+          python3 - <<'EOF'
+          import os, json
+          keys = ["CFG_DOMAIN","CFG_BRAND","CFG_BRAND_JP","CFG_BRAND_LOWER","CFG_BRAND_UPPER","CFG_APP","CFG_APP_LOWER","CFG_APP_PREFIX","CFG_LIB_NAME"]
+          with open("build_cfg.h", "w", encoding="utf-8") as f:
+              for k in keys:
+                  v = os.environ.get(k, "")
+                  if not v:
+                      raise SystemExit(f"Missing required secret: {k}")
+                  f.write(f"#define {k} {json.dumps(v)}\n")
+          EOF
+
+      - name: Compile alt module (arm64 iOS, NO_RT_PVP)
+        env:
+          DYLIB_NAME: ${{ secrets.DYLIB_NAME }}
+        run: |
+          test -n "$DYLIB_NAME"
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang++ -arch arm64 \
+            -isysroot "$SDK_PATH" \
+            -miphoneos-version-min=12.0 \
+            -dynamiclib \
+            -fobjc-arc \
+            -DNO_RT_PVP=1 \
+            -install_name "@executable_path/Frameworks/$DYLIB_NAME" \
+            -framework Foundation \
+            -framework UIKit \
+            -framework CoreGraphics \
+            -framework Security \
+            -framework CFNetwork \
+            -lz \
+            -O2 \
+            core.mm \
+            -o mod_alt.dylib
+          file mod_alt.dylib
+
+      - name: Upload alt module artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mod-alt-arm64
+          path: mod_alt.dylib
+
+      - name: Cleanup
+        if: always()
+        run: rm -f build_cfg.h
